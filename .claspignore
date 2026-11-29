@@ -1,0 +1,5 @@
+# Paths are relative to rootDir (dist). Sync only the deployment artifacts.
+**/**
+!Code.gs
+!Index.html
+!appsscript.json

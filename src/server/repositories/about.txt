@@ -1,0 +1,7 @@
+repositories
+
+Тільки робота з Sheets.
+
+Приклад:
+
+ClientRepository.findById()

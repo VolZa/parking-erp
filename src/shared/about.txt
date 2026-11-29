@@ -1,0 +1,8 @@
+shared
+
+Спільні типи та константи.
+
+Наприклад:
+
+ClientStatus
+ParkingStatus

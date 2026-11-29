@@ -1,0 +1,47 @@
+# Dependencies and generated output (clasp still publishes from dist)
+node_modules/
+dist/
+*.tsbuildinfo
+.cache/
+coverage/
+
+# Local clasp settings and OAuth credentials
+.clasp*.json
+.clasprc*.json
+.clasp/
+
+# Local environment, credentials and private keys
+.env
+.env.*
+.envrc
+*.env
+.npmrc
+secrets/
+.secrets/
+credentials*.json
+oauth*.json
+client_secret*.json
+token*.json
+*.token.json
+service-account*.json
+service_account*.json
+*.credentials.json
+*.secret.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs, temporary files and editor/OS artifacts
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

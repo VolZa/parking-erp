@@ -1,0 +1,5 @@
+Приймають виклики з frontend.
+
+Приклад:
+
+ClientController.createClient()

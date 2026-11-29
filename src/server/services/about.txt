@@ -1,0 +1,7 @@
+services
+
+Бізнес-логіка.
+
+Приклад:
+
+ClientService.validatePhone()
