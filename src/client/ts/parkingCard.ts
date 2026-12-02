@@ -1,3 +1,9 @@
+/** Join only populated vehicle fields; tolerate older journal responses. */
+export function vehicleDescription(brand: unknown, model: unknown): string {
+  return [brand, model].filter((value): value is string => typeof value === 'string')
+    .map(value => value.trim()).filter(Boolean).join(' ');
+}
+
 /** Pure presentation helpers. Durations are elapsed time, never calendar dates. */
 export function roomCategory(room: string): '' | 'room-low' | 'room-high' {
   if (!room.trim()) return '';

@@ -1,3 +1,4 @@
+import type { DeleteParkingResult } from '../shared/parking';
 import type { SpotRegistrationState, SpotRegistrationResult, SpotRegistrationStatus } from '../shared/parking';
 import type { RegistrationSuggestions } from '../shared/registrationSuggestions';
 import { ParkingSpotController } from './controllers/ParkingSpotController';
@@ -86,4 +87,8 @@ export function registerParkingOnSpot(payload: unknown, previousId: string | str
 }
 export function getSpotRegistrationStatus(registrationId: string, previousId: string | string[]): SpotRegistrationStatus {
   return new ParkingController().getSpotRegistrationStatus(registrationId, previousId);
+}
+
+export function deleteParking(id: string): DeleteParkingResult {
+  return new ParkingController().deleteParking(id);
 }

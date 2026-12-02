@@ -1,3 +1,4 @@
+import type { DeleteParkingResult } from '../../shared/parking';
 import type { ParkingRegistrationValues, SpotRegistrationState, SpotRegistrationResult, SpotRegistrationStatus } from '../../shared/parking';
 import { sumTips } from './sumTips';
 import { REGISTRATION_SUGGESTION_FIELDS } from '../../shared/registrationSuggestions';
@@ -91,6 +92,7 @@ export class ParkingService {
       StatedDuration: record.StatedDuration ?? '',
       LastName: record.LastName ?? '', FirstName: record.FirstName ?? '', MiddleName: record.MiddleName ?? '',
       Phones: record.Phones ?? '',
+      Brand: record.Brand ?? '', Model: record.Model ?? '',
       CreatedBy: record.CreatedBy,
       CreatedByName: names.get(String(record.CreatedBy).trim()) ?? 'Невідомий працівник'
     }));
@@ -186,6 +188,13 @@ export class ParkingService {
       throw new ParkingValidationError('Вибране паркомісце не знайдено. Оновіть список.');
     }
     return rawSpotId;
+  }
+
+  // Authorization boundary: add the future Admin permission check here.
+  // Until authentication exists, every application user can call this operation.
+  deleteParking(id: string): DeleteParkingResult {
+    if (typeof id !== 'string' || !id.trim()) throw new ParkingValidationError('Некоректний ідентифікатор паркування.');
+    return this.parkings.delete(id.trim());
   }
 
   checkoutParking(id: string): CheckoutParkingResult {

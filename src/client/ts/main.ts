@@ -1,9 +1,11 @@
+import { attachCardDeletion } from './parkingDeletion';
 import type { SpotRegistrationState } from '../../shared/parking';
-import { roomCategory, formatUkraineTime, plannedDepartureDisplay, elapsedStay } from './parkingCard';
+import { roomCategory, formatUkraineTime, plannedDepartureDisplay, elapsedStay, vehicleDescription } from './parkingCard';
 import { REGISTRATION_SUGGESTION_FIELDS } from '../../shared/registrationSuggestions';
 import type { RegistrationSuggestions, RegistrationSuggestion, RegistrationSuggestionField } from '../../shared/registrationSuggestions';
 import { PARKING_TEXT_FIELDS } from '../../shared/parking';
 import type { ParkingSpot, ParkingSpotOccupancy } from '../../shared/parkingSpot';
+import { attachPlateKeyboard } from './plateKeyboard';
 import { normalizePlate } from '../../shared/normalizePlate';
 // This module runs only in the browser. GAS supplies google.script.run.
 import type { EmployeeOption } from '../../shared/employee';
@@ -18,6 +20,7 @@ interface GasRunner {
   getParkingSpotOccupancy(): void;
   getRecentParkings(): void;
   checkoutParking(id: string): void;
+  deleteParking(id: string): void;
   getParkingById(id: string): void;
   getParkingForEdit(id: string): void;
   getRegistrationSuggestions(plateQuery: string, exactPlate?: boolean): void;
@@ -139,6 +142,7 @@ if (!(formElement instanceof HTMLFormElement) || !(plateElement instanceof HTMLI
 }
 const parkingForm: HTMLFormElement = formElement;
 const plateInput: HTMLInputElement = plateElement;
+const plateKeyboard = attachPlateKeyboard(plateInput, document.getElementById('plate-keyboard'));
 const registerButton: HTMLButtonElement = registerElement;
 const parkingStatus: HTMLElement = parkingStatusElement;
 type FormOperation = { kind: 'create' } | { kind: 'edit'; id: string };
@@ -387,6 +391,7 @@ const saveEditButton: HTMLButtonElement = saveEditElement;
 let saveRequest = 0;
 
 function updateModeControls(): void {
+  plateKeyboard.refresh();
   const registration = mode === 'registration';
   const editing = operation.kind === 'edit';
   if (plateLocation !== mode) {
@@ -754,6 +759,11 @@ function journalResponseIssue(value: unknown, limit = 30): string | null {
     for (const field of ['Room', 'SpotName', 'StatedDuration', 'LastName', 'FirstName', 'MiddleName', 'Phones']) {
       if (typeof (record as Record<string, unknown>)[field] !== 'string') return prefix + 'поле ' + field + ' має бути рядком.';
     }
+    // Older journal responses may omit vehicle fields; treat those as empty.
+    for (const field of ['Brand', 'Model']) {
+      const text = (record as Record<string, unknown>)[field];
+      if (text != null && typeof text !== 'string') return prefix + 'поле ' + field + ' має бути рядком.';
+    }
     for (const field of ['SpotId', 'Tips']) {
       if (!Object.prototype.hasOwnProperty.call(record, field)) return prefix + 'відсутнє поле ' + field + '.';
       const value = (record as Record<string, unknown>)[field];
@@ -914,6 +924,7 @@ function loadJournal(refreshRecent = false, appendPage = false): void {
           return node;
         };
         const card = element('article', 'parking-card');
+        card.dataset.parkingId = record.Id;
         const category = roomCategory(record.Room);
         if (category) card.classList.toggle(category, true);
         const first = element('div', 'parking-card-row parking-card-first');
@@ -928,6 +939,8 @@ function loadJournal(refreshRecent = false, appendPage = false): void {
         const arrival = element('time', 'parking-card-time', formatUkraineTime(record.CheckIn));
         arrival.setAttribute('datetime', record.CheckIn);
         first.append(edit, tips, arrival);
+        const vehicleRow = element('div', 'parking-card-row parking-card-vehicle-row');
+        const vehicle = element('span', 'parking-card-vehicle', vehicleDescription(record.Brand, record.Model));
         const second = element('div', 'parking-card-row');
         const fullName = [record.LastName, record.FirstName, record.MiddleName].map(part => part.trim()).filter(Boolean).join(' ');
         const planned = element('time', 'parking-card-time');
@@ -956,10 +969,13 @@ function loadJournal(refreshRecent = false, appendPage = false): void {
         const elapsed = elapsedStay(record.CheckIn, record.CheckOut, now);
         duration.textContent = elapsed.text;
         duration.classList.toggle('stay-days', elapsed.days);
-        departure.append(checkOut, duration);
+        departure.append(checkOut);
+        vehicleRow.append(vehicle, duration);
         third.append(element('span', 'parking-card-phones', record.Phones), departure);
-        card.append(first, second, third);
-        return card;
+        card.append(first, vehicleRow, second, third);
+        return attachCardDeletion(card, () => {
+          if (view === journalView && mode === 'search') deleteFromCard(record);
+        });
       });
       elapsedDisplays = displays;
       journalRecords = records;
@@ -998,8 +1014,70 @@ function loadJournal(refreshRecent = false, appendPage = false): void {
   }
 }
 
+let deletePending = false;
+let deleteDialog: HTMLDialogElement | null = null;
+function deleteFromCard(record: RecentParking): void {
+  if (deletePending || deleteDialog || checkoutPending !== null || submitting || mode !== 'search') return;
+  const dialog = document.createElement('dialog');
+  deleteDialog = dialog;
+  dialog.className = 'parking-delete-dialog';
+  dialog.setAttribute('aria-label', 'Підтвердження видалення паркування');
+  const message = document.createElement('p');
+  message.textContent = 'Остаточно видалити паркування автомобіля ' + record.Plate + '? Відновити запис буде неможливо.';
+  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Скасувати';
+  const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Видалити';
+  const close = (): void => { dialog.close(); dialog.remove(); deleteDialog = null; };
+  cancel.addEventListener('click', close);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); if (!deletePending) close(); });
+  remove.addEventListener('click', () => {
+    if (deletePending) return;
+    deletePending = true;
+    cancel.disabled = true; remove.disabled = true;
+    message.textContent = 'Видаляємо запис…';
+    let settled = false;
+    const finish = (): void => { deletePending = false; close(); };
+    const failure = (error: unknown): void => {
+      if (settled) return; settled = true;
+      const text = error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : '';
+      try {
+        checkoutStatus.textContent = /\[DELETE_(BUSY|MISSING|DUPLICATE|CHANGED|READ)\]/.test(text) ? text.replace(/^Error: /, '') :
+          'Не вдалося підтвердити видалення. Запис міг бути видалений. Оновіть журнал перед повторною спробою.';
+        checkoutStatus.dataset.state = 'error';
+      } finally { finish(); }
+    };
+    try {
+      google.script.run.withSuccessHandler(response => {
+        if (settled) return;
+        if (typeof response !== 'object' || response === null || !('Id' in response) || response.Id !== record.Id ||
+            !('Deleted' in response) || response.Deleted !== true) { failure(null); return; }
+        settled = true;
+        try {
+          // Stop local timers and remove the confirmed record even if the subsequent read fails.
+          elapsedDisplays = elapsedDisplays.filter(display => display.record.Id !== record.Id);
+          journalRecords = journalRecords.filter(item => item.Id !== record.Id);
+          document.querySelectorAll<HTMLElement>('[data-parking-id]').forEach(node => {
+            if (node.dataset.parkingId === record.Id) (node.closest('.parking-swipe') ?? node).remove();
+          });
+          checkoutStatus.textContent = 'Паркування видалено.'; checkoutStatus.dataset.state = 'success';
+          const view = occupancyView;
+          closeOccupancy();
+          if (mode === 'search') {
+            if (view) occupancyButtons[view].click();
+            loadJournal();
+          }
+        } catch {
+          checkoutStatus.textContent = 'Паркування видалено, але дані не вдалося оновити. Натисніть «Оновити журнал».';
+          checkoutStatus.dataset.state = 'error';
+        } finally { finish(); }
+      }).withFailureHandler(failure).deleteParking(record.Id);
+    } catch (error: unknown) { failure(error); }
+  });
+  dialog.append(message, cancel, remove); document.body.append(dialog);
+  dialog.showModal(); cancel.focus();
+}
+
 function checkoutFromCard(record: RecentParking): void {
-  if (mode !== 'search' || checkoutPending !== null || record.CheckOut) return;
+  if (mode !== 'search' || deletePending || checkoutPending !== null || record.CheckOut) return;
   if (!confirm('Оформити вибуття автомобіля ' + record.Plate + '?')) return;
   console.info('[checkout:start]');
   checkoutPending = record.Id;
@@ -1065,7 +1143,7 @@ function checkoutFromCard(record: RecentParking): void {
           time.className = 'parking-card-time';
           time.textContent = formatUkraineTime(response.CheckOut);
           time.setAttribute('datetime', response.CheckOut);
-          display.departure.replaceChildren(time, display.node);
+          display.departure.replaceChildren(time);
           const elapsed = elapsedStay(display.record.CheckIn, response.CheckOut);
           display.node.textContent = elapsed.text;
           display.node.classList.toggle('stay-days', elapsed.days);
@@ -1485,6 +1563,7 @@ plateInput.addEventListener('input', () => {
 
 function changeMode(next: ParkingMode): void {
   if (submitting || mode === next) return;
+  plateKeyboard.close();
   cancelEditLoad();
   cancelSelection();
   if (operation.kind === 'edit' && mode === 'registration' && next === 'search') {

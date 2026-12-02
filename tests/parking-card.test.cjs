@@ -39,3 +39,5 @@ for(const [minutes,text,overdue] of [[-15,'План: 26.11 10:00',false],[0,'П�
  const CheckOut=new Date(planTime+minutes*60000).toISOString();for(const now of [planTime-86400000,planTime+10*86400000]){const result=plannedDepartureDisplay(planStart,'0:30',CheckOut,now);assert.equal(result.text,text);assert.equal(result.overdue,overdue);assert.equal(result.dateTime,overdue?'':'2026-11-26T08:00:00.000Z');}
 });
 test('completed parking without a stated duration has no planned or overdue display',()=>{for(const duration of ['', ' ', 'invalid']){const result=plannedDepartureDisplay(planStart,duration,'2026-11-30T08:00:00Z');assert.equal(result.text,'');assert.equal(result.overdue,false);}});
+
+for(const [brand,model,text] of [[' Рено ',' Сандеро ','Рено Сандеро'],['Рено','','Рено'],['','Сандеро','Сандеро'],[undefined,null,''],['  ','  ','']])test('vehicle description: '+JSON.stringify([brand,model]),()=>{assert.equal(ctx.exports.vehicleDescription(brand,model),text);});

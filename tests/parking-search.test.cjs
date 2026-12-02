@@ -17,6 +17,7 @@ function server(rows=[],options={}){
  vm.runInContext(code,ctx);
  return{serverLogs,ctx,reads:()=>parkingReads,search(query,filter,checkInDate){const result=ctx.searchParkings(query,filter,checkInDate);assert.equal(JSON.stringify(values),before);return JSON.parse(JSON.stringify(result));},recent(){return JSON.parse(JSON.stringify(ctx.getRecentParkings()));}};
 }
+function journalCards(c){return c.elements['journal-cards'].children.map(wrapper=>wrapper.className==='parking-swipe'?wrapper.children[1]:wrapper);}
 function journalClient(options={}){
  const confirmations=[]; const timers=new Map(); const intervals=[]; let timerId=0; let now=Date.parse('2026-11-25T08:00:00Z');
  class Clock extends Date {static now(){return now;}};
@@ -28,10 +29,10 @@ function journalClient(options={}){
  if(!options.rawJournalResponse){if(!query&&Array.isArray(value))value={records:value,totalCount:value.length,limit,hasMore:false,tipsTotal:'0'};if(value&&typeof value==='object'&&!Array.isArray(value))value={...value,limit,offset,snapshot:value.snapshot??snapshot??'test-snapshot'};}
  success(value);
 };requests.push({name:query?'search':'journal',method:'searchParkings',query,filter,checkInDate,limit,offset,snapshot,runner:this});},getRecentParkings(){requests.push({name:'journal',runner:this});},checkoutParking(id){requests.push({name:'checkout',id,runner:this});if(options.checkoutThrows)throw Error('PRIVATE NETWORK');},testConnection(){requests.push({name:'connection',runner:this});},createParking(payload){requests.push({name:'parking',payload,runner:this});}};return r;}});
- vm.runInContext(script,vm.createContext({console:logger,confirm(message){confirmations.push(message);return typeof options.confirm==='function'?options.confirm(message):(options.confirm??false);},Date:Clock,setInterval(fn,delay){assert.equal(delay,60000);intervals.push(fn);return intervals.length;},setTimeout(fn,delay){assert.equal(delay,300);timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);},document:{getElementById:id=>elements[id],createElement:tag=>{const el=new Element();el.tag=tag;return el;}},HTMLElement:Element,HTMLButtonElement:Button,HTMLSelectElement:Select,HTMLInputElement:Input,HTMLFormElement:Form,Option:class{constructor(t,v){this.text=t;this.value=v;}},google:{script:api}}));
+ vm.runInContext(script,vm.createContext({console:logger,confirm(message){confirmations.push(message);return typeof options.confirm==='function'?options.confirm(message):(options.confirm??false);},Date:Clock,setInterval(fn,delay){assert.equal(delay,60000);intervals.push(fn);return intervals.length;},setTimeout(fn,delay){assert.equal(delay,300);timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);},document:{createElementNS:()=>new Element(),getElementById:id=>elements[id],createElement:tag=>{const el=new Element();el.tag=tag;return el;}},HTMLElement:Element,HTMLButtonElement:Button,HTMLSelectElement:Select,HTMLInputElement:Input,HTMLFormElement:Form,Option:class{constructor(t,v){this.text=t;this.value=v;}},google:{script:api}}));
  return{elements,requests,diagnosticLogs,confirmations,filter(value){elements['filter-'+value].handlers.click();},minute(){now+=60000;intervals.forEach(fn=>fn());},mode(value){elements[value==='search'?'mode-search':'mode-registration'].handlers.click();},input(value){elements['parking-plate'].value=value;elements['parking-plate'].handlers.input();},tick(){const pending=[...timers.values()];timers.clear();pending.forEach(fn=>fn());},latest(name){return requests.filter(x=>x.name===name).slice(-1)[0];},loadEmployees(){requests.find(x=>x.name==='employees').runner.success([{Id:1,Name:'Employee'}]);},submit(){elements['parking-form'].handlers.submit({preventDefault(){}});}};
 }
-const entry={Id:'id',Plate:'AA0000',CheckIn:'2026-11-24T08:00:00.000Z',CheckOut:'',CreatedBy:1,CreatedByName:'Employee',Room:'',SpotId:'',SpotName:'',Tips:'',StatedDuration:'',LastName:'',FirstName:'',MiddleName:'',Phones:''};
+const entry={Brand:'',Model:'',Id:'id',Plate:'AA0000',CheckIn:'2026-11-24T08:00:00.000Z',CheckOut:'',CreatedBy:1,CreatedByName:'Employee',Room:'',SpotId:'',SpotName:'',Tips:'',StatedDuration:'',LastName:'',FirstName:'',MiddleName:'',Phones:''};
 const response=(records,totalCount=records.length)=>({records,totalCount,limit:100,hasMore:totalCount>records.length,tipsTotal:'0'});
 test('empty query returns newest 30; an empty journal returns none',()=>{
  assert.deepEqual(server().search('  ').records,[]);
@@ -65,13 +66,13 @@ test('search preserves header validation and safe read errors',()=>{
 test('client debounces and sends only the latest normalized query',()=>{
  const c=journalClient();c.input('a');c.input('АХ 00');assert.equal(c.requests.some(r=>r.name==='search'),false);
  c.tick();assert.equal(c.requests.filter(r=>r.name==='search').length,1);assert.equal(c.latest('search').query,'AX00');
- c.latest('search').runner.success(response([entry]));assert.equal(c.elements['journal-cards'].children.length,1);
+ c.latest('search').runner.success(response([entry]));assert.equal(journalCards(c).length,1);
 });
 test('late successes and failures are ignored even during debounce',()=>{
- const c=journalClient();const initial=c.latest('journal');c.input('AA');initial.runner.success([entry]);assert.equal(c.elements['journal-cards'].children.length,0);
+ const c=journalClient();const initial=c.latest('journal');c.input('AA');initial.runner.success([entry]);assert.equal(journalCards(c).length,0);
  c.tick();const old=c.latest('search');c.input('BB');old.runner.success(response([entry]));old.runner.failure({message:'late'});
  assert.equal(c.elements['journal-status'].dataset.state,'pending');c.tick();c.latest('search').runner.success(response([{...entry,Plate:'BB'}]));
- old.runner.success(response([]));assert.equal(c.elements['journal-cards'].children[0].children[0].children[0].children[0].textContent,'BB');
+ old.runner.success(response([]));assert.equal(journalCards(c)[0].children[0].children[0].children[0].textContent,'BB');
 });
 test('clearing input restores recent journal and cancels pending search',()=>{
  const c=journalClient();c.input('AA');c.input(' ');c.tick();assert.equal(c.requests.some(r=>r.name==='search'),false);
@@ -79,7 +80,7 @@ test('clearing input restores recent journal and cancels pending search',()=>{
 });
 test('client displays cap notification, empty results and neutral CheckOut',()=>{
  const c=journalClient();c.input('AA');c.tick();c.latest('search').runner.success(response(Array.from({length:30},(_,i)=>({...entry,Id:'entry'+i})),125));
- assert.match(c.elements['journal-status'].textContent,/125.*30/);assert.equal(c.elements['journal-cards'].children[0].children[2].children[1].children[0].textContent,'Вибуття');
+ assert.match(c.elements['journal-status'].textContent,/125.*30/);assert.equal(journalCards(c)[0].children[3].children[1].children[0].textContent,'Вибуття');
  c.input('none');c.tick();c.latest('search').runner.success(response([]));assert.match(c.elements['journal-status'].textContent,/не знайдено/);
 });
 test('manual refresh cancels debounce and searches current input once',()=>{
@@ -123,7 +124,7 @@ test('registration ignores stale responses during debounce, after clearing and a
  const c=registrationClient();c.input('AA');c.tick();const old=c.latest('suggestions');c.input('BB');old.runner.success(hints({Plate:[hint('OLD')]}));old.runner.failure({});assert.equal(c.elements['suggestions-Plate'].children.length,0);
  c.tick();c.latest('suggestions').runner.success(hints({Plate:[hint('NEW')]}));assert.equal(c.elements['suggestions-Plate'].children[0].textContent,'NEW');
  c.input('CC');c.tick();const next=c.latest('suggestions');c.input('');next.runner.success(hints({Plate:[hint('late')]}));assert.equal(c.elements['suggestions-Plate'].children.length,0);
- c.input('DD');c.mode('search');c.tick();next.runner.failure({});assert.equal(c.elements['suggestions-Plate'].hidden,true);c.latest('search').runner.success(response([entry]));assert.equal(c.elements['journal-cards'].children.length,1);
+ c.input('DD');c.mode('search');c.tick();next.runner.failure({});assert.equal(c.elements['suggestions-Plate'].hidden,true);c.latest('search').runner.success(response([entry]));assert.equal(journalCards(c).length,1);
 });
 
 test('new or unknown plates remain registerable after empty, malformed or failed suggestions',()=>{
@@ -203,7 +204,7 @@ test('spot loading blocks vehicle autofill temporarily and employee loading cann
 });
 
 test('switching search and registration preserves exact vehicle context and manually edited values',()=>{
- const c=contextClient({Brand:[hint('Alternative')]});c.elements['parking-model'].value='Edited';c.mode('search');c.latest('search').runner.success(response([entry]));assert.equal(c.elements['journal-cards'].children.length,1);c.mode('registration');assert.equal(c.elements['parking-model'].value,'Edited');assert.equal(c.elements['employee-select'].value,'1');assert.equal(c.latest('suggestions').exactPlate,true);assert.equal(c.latest('suggestions').query,'AX0000XA');
+ const c=contextClient({Brand:[hint('Alternative')]});c.elements['parking-model'].value='Edited';c.mode('search');c.latest('search').runner.success(response([entry]));assert.equal(journalCards(c).length,1);c.mode('registration');assert.equal(c.elements['parking-model'].value,'Edited');assert.equal(c.elements['employee-select'].value,'1');assert.equal(c.latest('suggestions').exactPlate,true);assert.equal(c.latest('suggestions').query,'AX0000XA');
 });
 
 test('successful creation clears vehicle context and rejects pending exact-history callbacks',()=>{
@@ -216,10 +217,10 @@ test('manual numeric and Room validation remains active without a selected histo
 
 const editData={...detail,Id:entry.Id,Tips:0};
 function editClient(records=[entry]){const c=journalClient();c.loadEmployees();c.latest('spots').runner.success([{Id:2,Name:'Second'}]);c.elements['employee-select'].value='1';c.latest('journal').runner.success(records);return c;}
-function clickEdit(c,index=0){c.elements['journal-cards'].children[index].children[0].children[0].handlers.click();}
+function clickEdit(c,index=0){journalCards(c)[index].children[0].children[0].handlers.click();}
 function assertNoClientWrites(c){assert.equal(c.latest('parking'),undefined);assert.equal(c.latest('update'),undefined);}
 test('edit button loads the chosen Id into the existing form, hides create/suggestions and never writes',()=>{
- const c=editClient();const button=c.elements['journal-cards'].children[0].children[0].children[0];assert.equal(button.attributes['aria-label'],'Редагувати паркування '+entry.Plate);assert.equal(button.type,'button');clickEdit(c);assert.equal(c.latest('readEdit').id,entry.Id);assertNoClientWrites(c);
+ const c=editClient();const button=journalCards(c)[0].children[0].children[0];assert.equal(button.attributes['aria-label'],'Редагувати паркування '+entry.Plate);assert.equal(button.type,'button');clickEdit(c);assert.equal(c.latest('readEdit').id,entry.Id);assertNoClientWrites(c);
  c.latest('readEdit').runner.success(editData);assert.equal(c.elements['parking-operation-heading'].textContent,'Редагування паркування');assert.equal(c.elements['parking-journal'].hidden,true);assert.equal(c.elements['cancel-parking-edit'].hidden,false);assert.equal(c.elements['parking-edit-help'].hidden,false);
  assert.equal(c.elements['parking-plate'].value,detail.Plate);assert.equal(c.elements['parking-full-name'].value,'Last Middle');assert.equal(c.elements['parking-tips'].value,'0');assert.equal(c.elements['parking-spot-select'].value,'2');assert.equal(c.elements['parking-statedduration'].value,'0:30');
  for(const field of ['Brand','Model','Room','Phones','Notes']){assert.equal(c.elements['parking-'+field.toLowerCase()].value,detail[field]);assert.equal(c.elements['parking-'+field.toLowerCase()].disabled,false);}
@@ -257,7 +258,7 @@ test('edit read failure or wrong DTO/Id leaves search and allows retry without w
  for(const kind of ['missing','rpc','bad','wrong-id']){const c=editClient();clickEdit(c);if(kind==='missing')c.latest('readEdit').runner.failure({message:'Запис паркування не знайдено.'});else if(kind==='rpc')c.latest('readEdit').runner.failure({message:'PRIVATE'});else c.latest('readEdit').runner.success(kind==='bad'?{Id:entry.Id}: {...editData,Id:'wrong'});assert.equal(c.elements['parking-journal'].hidden,false);assert.equal(c.elements['journal-status'].dataset.state,'error');assert.doesNotMatch(c.elements['journal-status'].textContent,/PRIVATE/);assertNoClientWrites(c);clickEdit(c);assert.equal(c.requests.filter(r=>r.name==='readEdit').length,2);c.latest('readEdit').runner.success(editData);assert.equal(c.elements['parking-operation-heading'].textContent,'Редагування паркування');}
 });
 test('edit waits for spot directory, and stale detached edit buttons cannot trigger reads',()=>{
- const c=journalClient();c.latest('journal').runner.success([entry]);clickEdit(c);assert.equal(c.latest('readEdit'),undefined);assert.match(c.elements['journal-status'].textContent,/Дочекайтеся/);c.latest('spots').runner.success([{Id:2,Name:'Second'}]);const button=c.elements['journal-cards'].children[0].children[0].children[0];c.input('NEW');button.handlers.click();assert.equal(c.latest('readEdit'),undefined);
+ const c=journalClient();c.latest('journal').runner.success([entry]);clickEdit(c);assert.equal(c.latest('readEdit'),undefined);assert.match(c.elements['journal-status'].textContent,/Дочекайтеся/);c.latest('spots').runner.success([{Id:2,Name:'Second'}]);const button=journalCards(c)[0].children[0].children[0];c.input('NEW');button.handlers.click();assert.equal(c.latest('readEdit'),undefined);
 });
 
 
@@ -314,7 +315,7 @@ test('successful save clears edit fields, retains employee, refreshes journal an
  const c=openEditForSave();const before=c.requests.filter(r=>r.name==='journal').length;saveEdit(c);const pending=c.latest('update');pending.runner.success({Id:entry.Id,Plate:'UPDATED',Updated:true});
  for(const id of editableInputIds)assert.equal(c.elements[id].value,'',id);
  assert.equal(c.elements['employee-select'].value,'1');assert.equal(c.elements['parking-operation-heading'].textContent,'Реєстрація паркування');assert.equal(c.elements['save-parking-edit'].hidden,true);assert.equal(c.elements['cancel-parking-edit'].hidden,true);assert.equal(c.elements['register-parking'].hidden,false);assert.equal(c.elements['parking-form'].classList.contains('room-low'),false);assert.equal(c.elements['parking-status'].dataset.state,'success');assert.match(c.elements['parking-status'].textContent,/збережено/);
- assert.equal(c.requests.filter(r=>r.name==='journal').length,before+1);c.latest('journal').runner.success([{...entry,Plate:'UPDATED'}]);assert.equal(c.elements['journal-cards'].children[0].children[0].children[0].children[0].textContent,'UPDATED');
+ assert.equal(c.requests.filter(r=>r.name==='journal').length,before+1);c.latest('journal').runner.success([{...entry,Plate:'UPDATED'}]);assert.equal(journalCards(c)[0].children[0].children[0].children[0].textContent,'UPDATED');
  pending.runner.failure({});pending.runner.success({Id:entry.Id,Plate:'UPDATED',Updated:true});assert.equal(c.elements['parking-status'].dataset.state,'success');assert.equal(c.requests.filter(r=>r.name==='journal').length,before+1);
  c.input('NEW');c.submit();assert.equal(c.latest('parking').payload.Plate,'NEW');assert.equal(c.requests.filter(r=>r.name==='update').length,1);
 });
@@ -343,31 +344,31 @@ test('employee directory arriving during edit save remains usable for the next r
 });
 
 
-test('compact card has three rows, zero Tips, spot edit action, names, phones and Ukrainian planned time',()=>{
+test('compact card has four rows, zero Tips, spot edit action, names, phones and Ukrainian planned time',()=>{
  const c=editClient();c.latest('journal').runner.success([{...entry,SpotId:2,SpotName:'Second',Tips:0,LastName:'Last',FirstName:'First',MiddleName:'Middle',Phones:'+000000000000',StatedDuration:'0:30',Room:'101'}]);
- const card=c.elements['journal-cards'].children[0];assert.equal(card.children.length,3);assert.equal(card.classList.contains('room-low'),true);
- const [first,second,third]=card.children;assert.equal(first.children[0].children[0].textContent,entry.Plate);assert.equal(first.children[0].children[1].textContent,'Second');assert.equal(first.children[1].textContent,'0');assert.equal(first.children[2].textContent,'24.11 10:00');assert.equal(second.children[0].textContent,'Last First Middle');assert.equal(second.children[1].textContent,'23:30');assert.equal(second.children[1].classList.contains('parking-card-overdue'),true);assert.equal(third.children[0].textContent,'+000000000000');assert.equal(third.children[1].children[0].textContent,'Вибуття');assert.equal(third.children[1].children[1].textContent,'24:00');
+ const card=journalCards(c)[0];assert.equal(card.children.length,4);assert.equal(card.classList.contains('room-low'),true);
+ const [first,vehicleRow,second,third]=card.children;assert.equal(first.children[0].children[0].textContent,entry.Plate);assert.equal(first.children[0].children[1].textContent,'Second');assert.equal(first.children[1].textContent,'0');assert.equal(first.children[2].textContent,'24.11 10:00');assert.equal(second.children[0].textContent,'Last First Middle');assert.equal(second.children[1].textContent,'23:30');assert.equal(second.children[1].classList.contains('parking-card-overdue'),true);assert.equal(third.children[0].textContent,'+000000000000');assert.equal(third.children[1].children[0].textContent,'Вибуття');assert.equal(vehicleRow.children[1].textContent,'24:00');
  assert.equal(card.textContent.includes('Паркувальник:'),false);assert.equal(card.textContent.includes('Реєстрація:'),false);clickEdit(c);assert.equal(c.latest('readEdit').id,entry.Id);assertNoClientWrites(c);
 });
 
 test('elapsed timer advances open stays without RPC and keeps completed durations fixed',()=>{
  const c=editClient();c.latest('journal').runner.success([{...entry,Id:'open'}, {...entry,Id:'closed',CheckOut:'2026-11-24T08:30:00Z'}]);
- const duration=index=>c.elements['journal-cards'].children[index].children[2].children[1].children[1];
+ const duration=index=>journalCards(c)[index].children[1].children[1];
  assert.equal(duration(0).textContent,'24:00');assert.equal(duration(0).classList.contains('stay-days'),false);assert.equal(duration(1).textContent,'00:30');
  const before=c.requests.length;c.minute();assert.equal(duration(0).textContent,'1 доба');assert.equal(duration(0).classList.contains('stay-days'),true);assert.equal(duration(1).textContent,'00:30');assert.equal(c.requests.length,before);
- assert.equal(c.elements['journal-cards'].children[1].children[2].children[1].children[0].textContent,'24.11 10:30');assert.equal(entry.CheckOut,'');
- c.mode('registration');const count=c.requests.length;c.minute();assert.equal(c.requests.length,count);assert.equal(c.elements['journal-cards'].children.length,0);
+ assert.equal(journalCards(c)[1].children[3].children[1].children[0].textContent,'24.11 10:30');assert.equal(entry.CheckOut,'');
+ c.mode('registration');const count=c.requests.length;c.minute();assert.equal(c.requests.length,count);assert.equal(journalCards(c).length,0);
 });
 
 test('Room categories apply per card and immediately to create/edit forms without changing service controls',()=>{
  const c=editClient();c.latest('journal').runner.success(['101','601','','suite','600'].map((Room,i)=>({...entry,Id:String(i),Room})));
- const cards=c.elements['journal-cards'].children;assert.equal(cards[0].classList.contains('room-low'),true);assert.equal(cards[1].classList.contains('room-high'),true);for(const index of [2,3,4])assert.equal(cards[index].className,'parking-card');
+ const cards=journalCards(c);assert.equal(cards[0].classList.contains('room-low'),true);assert.equal(cards[1].classList.contains('room-high'),true);for(const index of [2,3,4])assert.equal(cards[index].className,'parking-card');
  c.mode('registration');for(const [Room,category] of [['101','room-low'],[' 601 ','room-high'],['',''],['  ',''],['suite',''],['600','']]){c.elements['parking-room'].value=Room;c.elements['parking-room'].handlers.input();for(const name of ['room-low','room-high'])assert.equal(c.elements['parking-form'].classList.contains(name),name===category);}
  c.mode('search');c.latest('journal').runner.success([entry]);clickEdit(c);c.latest('readEdit').runner.success({...editData,Room:'701'});assert.equal(c.elements['parking-form'].classList.contains('room-high'),true);assert.equal(c.elements['parking-form'].classList.contains('room-low'),false);
 });
 
 test('compact card omits blank tips/name/phone/plan and keeps malformed durations as data without a computed plan',()=>{
- for(const StatedDuration of ['', 'tomorrow', '0:99']){const c=editClient();c.latest('journal').runner.success([{...entry,StatedDuration}]);const card=c.elements['journal-cards'].children[0];assert.equal(card.children[0].children[1].textContent,'');assert.equal(card.children[1].children[0].textContent,'');assert.equal(card.children[1].children[1].textContent,'');assert.equal(card.children[2].children[0].textContent,'');}
+ for(const StatedDuration of ['', 'tomorrow', '0:99']){const c=editClient();c.latest('journal').runner.success([{...entry,StatedDuration}]);const card=journalCards(c)[0];assert.equal(card.children[0].children[1].textContent,'');assert.equal(card.children[2].children[0].textContent,'');assert.equal(card.children[2].children[1].textContent,'');assert.equal(card.children[3].children[0].textContent,'');}
 });
 
 test('expanded journal DTO reads reordered headers and display durations, resolves spot name and preserves Sheets',()=>{
@@ -394,8 +395,8 @@ for(const [raw,expected] of [['',''],[null,''],[undefined,''],[140,140],[0,0]])t
  for(const dto of [s.recent()[0],s.search('AA').records[0],s.search('').records[0]]){
   const transported=JSON.parse(JSON.stringify(dto));assert.equal(Object.hasOwn(transported,'SpotId'),true);assert.equal(transported.SpotId,expected);assert.equal(transported.Tips,'');
   assert.deepEqual(Object.keys(transported).sort(),Object.keys(entry).sort());for(const field of ['Phones','StatedDuration','LastName','FirstName','MiddleName'])assert.equal(transported[field],'');
-  const c=journalClient();c.latest('journal').runner.success([transported]);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-cards'].children.length,1);
-  c.input('AA');c.tick();c.latest('search').runner.success(response([transported]));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-cards'].children.length,1);assertNoClientWrites(c);
+  const c=journalClient();c.latest('journal').runner.success([transported]);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(journalCards(c).length,1);
+  c.input('AA');c.tick();c.latest('search').runner.success(response([transported]));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(journalCards(c).length,1);assertNoClientWrites(c);
  }
 });
 
@@ -406,7 +407,7 @@ test('invalid stored SpotId fails server-side for recent and search without conv
 test('client distinguishes missing SpotId from undefined, string or fractional value without logging actual data',()=>{
  for(const [kind,expected] of [['missing',/відсутнє поле SpotId/],['undefined',/SpotId; отримано undefined/],['string',/SpotId; отримано string/],['fraction',/SpotId; отримано number/]]){
   const record={...entry,Plate:'PRIVATE-PLATE',Id:'PRIVATE-ID',Phones:'PRIVATE-PHONE',LastName:'PRIVATE-NAME'};if(kind==='missing')delete record.SpotId;else record.SpotId=kind==='undefined'?undefined:kind==='string'?'140':1.5;
-  const c=journalClient();c.latest('journal').runner.success([record]);assert.match(c.elements['journal-status'].textContent,expected);assert.equal(c.elements['journal-cards'].children.length,0);assert.match(JSON.stringify(c.diagnosticLogs),/journal:types/);assert.doesNotMatch(JSON.stringify(c.diagnosticLogs),/PRIVATE-/);
+  const c=journalClient();c.latest('journal').runner.success([record]);assert.match(c.elements['journal-status'].textContent,expected);assert.equal(journalCards(c).length,0);assert.match(JSON.stringify(c.diagnosticLogs),/journal:types/);assert.doesNotMatch(JSON.stringify(c.diagnosticLogs),/PRIVATE-/);
  }
 });
 
@@ -452,14 +453,14 @@ test('journal empty-string SpotId survives the observed null-property omission a
   const s=server([headers.map(field=>input[field]??'')],{spots:[['Id','Name'],[140,'Place 140'],[0,'Place zero']]});
   for(const dto of [s.recent()[0],s.search('AA').records[0]]){
    const transported=observedSpotTransport(dto);assert.equal(Object.hasOwn(transported,'SpotId'),true);assert.equal(transported.SpotId,SpotId);
-   const c=journalClient();c.latest('journal').runner.success([transported]);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-cards'].children[0].children[0].children[0].children[1].textContent,SpotId===''?'':SpotId===140?'Place 140':'Place zero');assertNoClientWrites(c);
+   const c=journalClient();c.latest('journal').runner.success([transported]);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(journalCards(c)[0].children[0].children[0].children[1].textContent,SpotId===''?'':SpotId===140?'Place 140':'Place zero');assertNoClientWrites(c);
   }
  }
- const c=journalClient();c.latest('journal').runner.success([{...entry,SpotId:'',SpotName:'Must not display'}]);assert.equal(c.elements['journal-cards'].children[0].children[0].children[0].children[1].textContent,'');
+ const c=journalClient();c.latest('journal').runner.success([{...entry,SpotId:'',SpotName:'Must not display'}]);assert.equal(journalCards(c)[0].children[0].children[0].children[1].textContent,'');
 });
 
 test('journal client rejects old null SpotId and numeric strings but accepts only empty string or integer',()=>{
- for(const SpotId of [null,undefined,'140',' ',1.5]){const c=journalClient();c.latest('journal').runner.success([{...entry,SpotId}]);assert.equal(c.elements['journal-status'].dataset.state,'error');assert.equal(c.elements['journal-cards'].children.length,0);}
+ for(const SpotId of [null,undefined,'140',' ',1.5]){const c=journalClient();c.latest('journal').runner.success([{...entry,SpotId}]);assert.equal(c.elements['journal-status'].dataset.state,'error');assert.equal(journalCards(c).length,0);}
 });
 
 
@@ -471,41 +472,41 @@ for(const [raw,expected] of [[null,''],['',''],[undefined,''],[0,0],[30,30],[12.
  for(const dto of [s.recent()[0],s.search('AA').records[0],s.search('').records[0]]){
   assert.equal(Object.hasOwn(dto,'Tips'),true);assert.equal(dto.Tips,expected);const transported=omitNullTransport(dto);assert.equal(transported.Tips,expected);assert.deepEqual(Object.keys(transported).sort(),Object.keys(entry).sort());
   for(const field of ['SpotId','SpotName','StatedDuration','LastName','FirstName','MiddleName','Room','Phones','CheckOut'])assert.equal(transported[field],'');
-  for(const operation of ['journal','search']){const c=journalClient();if(operation==='search'){c.input('AA');c.tick();c.latest('search').runner.success(response([transported]));}else c.latest('journal').runner.success([transported]);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-cards'].children[0].children[0].children[1].textContent,expected===''?'':String(expected));assertNoClientWrites(c);}
+  for(const operation of ['journal','search']){const c=journalClient();if(operation==='search'){c.input('AA');c.tick();c.latest('search').runner.success(response([transported]));}else c.latest('journal').runner.success([transported]);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(journalCards(c)[0].children[0].children[1].textContent,expected===''?'':String(expected));assertNoClientWrites(c);}
  }
 });
 
 test('all optional fields survive null-property omission in last 30 and full search without missing DTO keys',()=>{
  const amounts=['',0,30,12.5];const rows=Array.from({length:40},(_,i)=>{const input={Id:String(i),Plate:'AA',CheckIn:new Date(Date.UTC(2026,10,1)+i*60000).toISOString(),CheckOut:'',CreatedBy:1,Tips:amounts[i%amounts.length]};return headers.map(f=>input[f]??'');});const s=server(rows);const recent=s.recent(),search=s.search('AA');assert.equal(recent.length,30);assert.equal(search.records.length,40);assert.deepEqual(s.search('').records,recent);
- const c=journalClient();c.latest('journal').runner.success(omitNullTransport(recent));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-cards'].children.length,30);c.input('AA');c.tick();c.latest('search').runner.success(omitNullTransport({...search,records:search.records.slice(0,30),hasMore:true}));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-cards'].children.length,30);
+ const c=journalClient();c.latest('journal').runner.success(omitNullTransport(recent));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(journalCards(c).length,30);c.input('AA');c.tick();c.latest('search').runner.success(omitNullTransport({...search,records:search.records.slice(0,30),hasMore:true}));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(journalCards(c).length,30);
  assert.equal(Object.hasOwn(omitNullTransport({...entry,Tips:null}),'Tips'),false);
 });
 
 test('journal Tips validator rejects missing, legacy null, text, negative and nonfinite values',()=>{
- for(const Tips of [null,undefined,'30',' ',-1,NaN,Infinity]){const c=journalClient();c.latest('journal').runner.success([{...entry,Tips}]);assert.equal(c.elements['journal-status'].dataset.state,'error');assert.equal(c.elements['journal-cards'].children.length,0);}
+ for(const Tips of [null,undefined,'30',' ',-1,NaN,Infinity]){const c=journalClient();c.latest('journal').runner.success([{...entry,Tips}]);assert.equal(c.elements['journal-status'].dataset.state,'error');assert.equal(journalCards(c).length,0);}
  const c=journalClient();const record={...entry};delete record.Tips;c.latest('journal').runner.success([record]);assert.match(c.elements['journal-status'].textContent,/відсутнє поле Tips/);
 });
 
 
 test('minute timer changes future plan through equality to overdue without RPC or changing layout/data',()=>{
- const record={...entry,CheckIn:'2026-11-25T07:31:00Z',StatedDuration:'0:30',Room:'101'};const before=JSON.stringify(record);const c=editClient();c.latest('journal').runner.success([record]);const card=c.elements['journal-cards'].children[0];const planned=card.children[1].children[1];
+ const record={...entry,CheckIn:'2026-11-25T07:31:00Z',StatedDuration:'0:30',Room:'101'};const before=JSON.stringify(record);const c=editClient();c.latest('journal').runner.success([record]);const card=journalCards(c)[0];const planned=card.children[2].children[1];
  assert.equal(planned.textContent,'План: 25.11 10:01');assert.equal(planned.classList.contains('parking-card-overdue'),false);assert.equal(planned.attributes.datetime,'2026-11-25T08:01:00.000Z');const calls=c.requests.length;
  c.minute();assert.equal(planned.textContent,'План: 25.11 10:01');assert.equal(planned.classList.contains('parking-card-overdue'),false);
- c.minute();assert.equal(planned.textContent,'00:01');assert.equal(planned.classList.contains('parking-card-overdue'),true);assert.equal(planned.attributes.datetime,undefined);assert.equal(c.requests.length,calls);assert.equal(card.children.length,3);assert.equal(JSON.stringify(record),before);assertNoClientWrites(c);
+ c.minute();assert.equal(planned.textContent,'00:01');assert.equal(planned.classList.contains('parking-card-overdue'),true);assert.equal(planned.attributes.datetime,undefined);assert.equal(c.requests.length,calls);assert.equal(card.children.length,4);assert.equal(JSON.stringify(record),before);assertNoClientWrites(c);
  clickEdit(c);assert.equal(c.latest('readEdit').id,record.Id);
 });
 
 test('overdue red overrides each room text color without changing room background or completed plans',()=>{
- const c=editClient();const records=['101','701',''].map((Room,index)=>({...entry,Id:String(index),Room,CheckIn:'2026-11-25T05:00:00Z',StatedDuration:'0:25'}));records.push({...records[1],Id:'completed',CheckOut:'2026-11-25T05:10:00Z'});c.latest('journal').runner.success(records);const cards=c.elements['journal-cards'].children;
- for(let i=0;i<3;i++){const planned=cards[i].children[1].children[1];assert.equal(planned.textContent,'02:35');assert.equal(planned.classList.contains('parking-card-overdue'),true);}
- assert.equal(cards[0].classList.contains('room-low'),true);assert.equal(cards[1].classList.contains('room-high'),true);assert.equal(cards[2].className,'parking-card');const completed=cards[3].children[1].children[1];assert.equal(completed.textContent,'План: 25.11 07:25');assert.equal(completed.classList.contains('parking-card-overdue'),false);const calls=c.requests.length;c.minute();assert.equal(completed.textContent,'План: 25.11 07:25');assert.equal(c.requests.length,calls);
+ const c=editClient();const records=['101','701',''].map((Room,index)=>({...entry,Id:String(index),Room,CheckIn:'2026-11-25T05:00:00Z',StatedDuration:'0:25'}));records.push({...records[1],Id:'completed',CheckOut:'2026-11-25T05:10:00Z'});c.latest('journal').runner.success(records);const cards=journalCards(c);
+ for(let i=0;i<3;i++){const planned=cards[i].children[2].children[1];assert.equal(planned.textContent,'02:35');assert.equal(planned.classList.contains('parking-card-overdue'),true);}
+ assert.equal(cards[0].classList.contains('room-low'),true);assert.equal(cards[1].classList.contains('room-high'),true);assert.equal(cards[2].className,'parking-card');const completed=cards[3].children[2].children[1];assert.equal(completed.textContent,'План: 25.11 07:25');assert.equal(completed.classList.contains('parking-card-overdue'),false);const calls=c.requests.length;c.minute();assert.equal(completed.textContent,'План: 25.11 07:25');assert.equal(c.requests.length,calls);
  assert.match(html,/\.parking-card \.parking-card-overdue \{ color: #B42318; font-weight: 600; \}/);assert.doesNotMatch(html.match(/\.parking-card \.parking-card-overdue \{([^}]+)\}/)[1],/background/);
 });
 
 
 const departureRecord={...entry,CheckIn:'2026-11-25T07:00:00Z',StatedDuration:'0:30',Room:'101'};
 function departureClient(options={}){const c=journalClient({confirm:true,...options});c.latest('journal').runner.success([{...departureRecord}]);return c;}
-function departureButton(c,index=0){return c.elements['journal-cards'].children[index].children[2].children[1].children[0];}
+function departureButton(c,index=0){return journalCards(c)[index].children[3].children[1].children[0];}
 function clickDeparture(c,index=0){departureButton(c,index).handlers.click();}
 
 test('departure requires confirmation, cancellation does not write or change query',()=>{
@@ -513,9 +514,9 @@ test('departure requires confirmation, cancellation does not write or change que
 });
 
 test('checkout confirms chosen Id, blocks double click and refreshes the current search after success',()=>{
- const c=departureClient();c.input(' aa 12 ');c.tick();c.latest('search').runner.success(response([{...departureRecord}]));const oldCard=c.elements['journal-cards'].children[0];const button=departureButton(c);clickDeparture(c);const pending=c.latest('checkout');assert.equal(pending.id,departureRecord.Id);assert.equal(button.disabled,true);clickDeparture(c);button.disabled=false;clickDeparture(c);assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);assert.equal(c.confirmations.length,1);
- const CheckOut='2026-11-25T08:05:00.000Z';pending.runner.success({Id:departureRecord.Id,CheckOut});assert.equal(c.elements['checkout-status'].dataset.state,'success');assert.equal(c.elements['parking-plate'].value,' aa 12 ');assert.equal(c.elements['mode-search'].attributes['aria-pressed'],'true');assert.equal(c.latest('search').query,'AA12');assert.equal(oldCard.children[2].children[1].children[0].attributes.datetime,CheckOut);assert.equal(oldCard.children[1].children[1].classList.contains('parking-card-overdue'),true);assert.equal(oldCard.children[1].children[1].textContent,'00:35');
- c.latest('search').runner.success(response([{...departureRecord,CheckOut}]));const card=c.elements['journal-cards'].children[0];const time=departureButton(c);assert.equal(time.tag,'time');assert.equal(time.handlers.click,undefined);assert.equal(card.classList.contains('room-low'),true);assert.equal(card.children[1].children[1].textContent,'00:35');assert.equal(card.children[1].children[1].classList.contains('parking-card-overdue'),true);const duration=card.children[2].children[1].children[1];assert.equal(duration.textContent,'01:05');const calls=c.requests.length;c.minute();assert.equal(duration.textContent,'01:05');assert.equal(c.requests.length,calls);assert.equal(c.latest('parking'),undefined);assert.equal(c.latest('update'),undefined);
+ const c=departureClient();c.input(' aa 12 ');c.tick();c.latest('search').runner.success(response([{...departureRecord}]));const oldCard=journalCards(c)[0];const button=departureButton(c);clickDeparture(c);const pending=c.latest('checkout');assert.equal(pending.id,departureRecord.Id);assert.equal(button.disabled,true);clickDeparture(c);button.disabled=false;clickDeparture(c);assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);assert.equal(c.confirmations.length,1);
+ const CheckOut='2026-11-25T08:05:00.000Z';pending.runner.success({Id:departureRecord.Id,CheckOut});assert.equal(c.elements['checkout-status'].dataset.state,'success');assert.equal(c.elements['parking-plate'].value,' aa 12 ');assert.equal(c.elements['mode-search'].attributes['aria-pressed'],'true');assert.equal(c.latest('search').query,'AA12');assert.equal(oldCard.children[3].children[1].children[0].attributes.datetime,CheckOut);assert.equal(oldCard.children[2].children[1].classList.contains('parking-card-overdue'),true);assert.equal(oldCard.children[2].children[1].textContent,'00:35');
+ c.latest('search').runner.success(response([{...departureRecord,CheckOut}]));const card=journalCards(c)[0];const time=departureButton(c);assert.equal(time.tag,'time');assert.equal(time.handlers.click,undefined);assert.equal(card.classList.contains('room-low'),true);assert.equal(card.children[2].children[1].textContent,'00:35');assert.equal(card.children[2].children[1].classList.contains('parking-card-overdue'),true);const duration=card.children[1].children[1];assert.equal(duration.textContent,'01:05');const calls=c.requests.length;c.minute();assert.equal(duration.textContent,'01:05');assert.equal(c.requests.length,calls);assert.equal(c.latest('parking'),undefined);assert.equal(c.latest('update'),undefined);
  pending.runner.success({Id:departureRecord.Id,CheckOut});pending.runner.failure({});assert.equal(c.elements['checkout-status'].dataset.state,'success');assert.equal(c.requests.length,calls);
 });
 
@@ -524,11 +525,11 @@ test('already checked out result informs user and refreshed card has no departur
 });
 
 test('uncertain network or malformed result warns, never repeats write, and requires a fresh journal',()=>{
- for(const kind of ['network','bad','wrong-id','date','sync']){const c=departureClient({checkoutThrows:kind==='sync'});const old=departureButton(c);clickDeparture(c);const pending=c.latest('checkout');if(kind==='network')pending.runner.failure({message:'PRIVATE NETWORK'});if(kind==='bad')pending.runner.success({Id:departureRecord.Id});if(kind==='wrong-id')pending.runner.success({Id:'wrong',CheckOut:'2026-11-25T08:05:00Z'});if(kind==='date')pending.runner.success({Id:departureRecord.Id,CheckOut:new Date()});assert.match(c.elements['checkout-status'].textContent,/Операція могла виконатися/);assert.doesNotMatch(c.elements['checkout-status'].textContent,/PRIVATE/);old.handlers.click();assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);c.latest('journal').runner.failure({message:'offline'});assert.equal(c.elements['journal-cards'].children.length,0);c.elements['refresh-journal'].handlers.click();c.latest('journal').runner.success([{...departureRecord}]);clickDeparture(c);assert.equal(c.requests.filter(r=>r.name==='checkout').length,2);}
+ for(const kind of ['network','bad','wrong-id','date','sync']){const c=departureClient({checkoutThrows:kind==='sync'});const old=departureButton(c);clickDeparture(c);const pending=c.latest('checkout');if(kind==='network')pending.runner.failure({message:'PRIVATE NETWORK'});if(kind==='bad')pending.runner.success({Id:departureRecord.Id});if(kind==='wrong-id')pending.runner.success({Id:'wrong',CheckOut:'2026-11-25T08:05:00Z'});if(kind==='date')pending.runner.success({Id:departureRecord.Id,CheckOut:new Date()});assert.match(c.elements['checkout-status'].textContent,/Операція могла виконатися/);assert.doesNotMatch(c.elements['checkout-status'].textContent,/PRIVATE/);old.handlers.click();assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);c.latest('journal').runner.failure({message:'offline'});assert.equal(journalCards(c).length,0);c.elements['refresh-journal'].handlers.click();c.latest('journal').runner.success([{...departureRecord}]);clickDeparture(c);assert.equal(c.requests.filter(r=>r.name==='checkout').length,2);}
 });
 
 test('changing search while checkout is pending preserves latest query and rejects old read responses',()=>{
- const c=departureClient();clickDeparture(c);const pending=c.latest('checkout');c.input(' bb 9 ');c.tick();const stale=c.latest('search');pending.runner.success({Id:departureRecord.Id,CheckOut:'2026-11-25T08:00:00Z'});const fresh=c.latest('search');assert.notEqual(fresh,stale);assert.equal(fresh.query,'BB9');assert.equal(c.elements['parking-plate'].value,' bb 9 ');stale.runner.success(response([{...departureRecord}]));assert.equal(c.elements['journal-cards'].children.length,0);fresh.runner.success(response([]));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);
+ const c=departureClient();clickDeparture(c);const pending=c.latest('checkout');c.input(' bb 9 ');c.tick();const stale=c.latest('search');pending.runner.success({Id:departureRecord.Id,CheckOut:'2026-11-25T08:00:00Z'});const fresh=c.latest('search');assert.notEqual(fresh,stale);assert.equal(fresh.query,'BB9');assert.equal(c.elements['parking-plate'].value,' bb 9 ');stale.runner.success(response([{...departureRecord}]));assert.equal(journalCards(c).length,0);fresh.runner.success(response([]));assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);
 });
 
 test('checkout completion does not change registration mode or its manually entered draft',()=>{
@@ -541,9 +542,9 @@ test('departed records have no action and detached stale buttons cannot initiate
 
 
 test('completed late parking keeps red delay and third row fixed for every Room category',()=>{
- const c=editClient();const CheckOut='2026-11-25T08:05:00Z';const records=['101','701',''].map((Room,index)=>({...entry,Id:String(index),Room,CheckIn:'2026-11-25T07:00:00Z',StatedDuration:'0:30',CheckOut}));const before=JSON.stringify(records);c.latest('journal').runner.success(records);const cards=c.elements['journal-cards'].children;
- for(let i=0;i<cards.length;i++){const card=cards[i];assert.equal(card.children.length,3);const planned=card.children[1].children[1];assert.equal(planned.textContent,'00:35');assert.equal(planned.classList.contains('parking-card-overdue'),true);assert.equal(card.children[2].children[1].children[0].textContent,'25.11 10:05');assert.equal(card.children[2].children[1].children[1].textContent,'01:05');}
- assert.equal(cards[0].classList.contains('room-low'),true);assert.equal(cards[1].classList.contains('room-high'),true);assert.equal(cards[2].className,'parking-card');const calls=c.requests.length;for(let i=0;i<3;i++)c.minute();assert.equal(c.requests.length,calls);for(const card of cards){assert.equal(card.children[1].children[1].textContent,'00:35');assert.equal(card.children[1].children[1].classList.contains('parking-card-overdue'),true);assert.equal(card.children[2].children[1].children[0].textContent,'25.11 10:05');assert.equal(card.children[2].children[1].children[1].textContent,'01:05');}assert.equal(JSON.stringify(records),before);assertNoClientWrites(c);
+ const c=editClient();const CheckOut='2026-11-25T08:05:00Z';const records=['101','701',''].map((Room,index)=>({...entry,Id:String(index),Room,CheckIn:'2026-11-25T07:00:00Z',StatedDuration:'0:30',CheckOut}));const before=JSON.stringify(records);c.latest('journal').runner.success(records);const cards=journalCards(c);
+ for(let i=0;i<cards.length;i++){const card=cards[i];assert.equal(card.children.length,4);const planned=card.children[2].children[1];assert.equal(planned.textContent,'00:35');assert.equal(planned.classList.contains('parking-card-overdue'),true);assert.equal(card.children[3].children[1].children[0].textContent,'25.11 10:05');assert.equal(card.children[1].children[1].textContent,'01:05');}
+ assert.equal(cards[0].classList.contains('room-low'),true);assert.equal(cards[1].classList.contains('room-high'),true);assert.equal(cards[2].className,'parking-card');const calls=c.requests.length;for(let i=0;i<3;i++)c.minute();assert.equal(c.requests.length,calls);for(const card of cards){assert.equal(card.children[2].children[1].textContent,'00:35');assert.equal(card.children[2].children[1].classList.contains('parking-card-overdue'),true);assert.equal(card.children[3].children[1].children[0].textContent,'25.11 10:05');assert.equal(card.children[1].children[1].textContent,'01:05');}assert.equal(JSON.stringify(records),before);assertNoClientWrites(c);
 });
 
 
@@ -573,11 +574,11 @@ test('client defaults to parked and sends explicit status even with empty query'
 
 test('filter switching ignores late success/failure and cancels debounce without altering input',()=>{
  const c=journalClient();const initial=c.latest('journal');c.input(' aa 12 ');c.filter('departed');assert.equal(c.latest('search').query,'AA12');assert.equal(c.latest('search').filter,'departed');const departed=c.latest('search');c.tick();assert.equal(c.requests.filter(r=>r.name==='search').length,1);initial.runner.success([entry]);initial.runner.failure({});assert.equal(c.elements['journal-status'].dataset.state,'pending');
- c.filter('all');const all=c.latest('search');departed.runner.success(response([{...entry,CheckOut:'2026-11-25T08:00:00Z'}]));departed.runner.failure({});assert.equal(c.elements['journal-cards'].children.length,0);all.runner.success(response([entry]));assert.equal(c.elements['journal-cards'].children.length,1);assert.equal(c.elements['parking-plate'].value,' aa 12 ');assert.equal(c.elements['filter-all'].attributes['aria-pressed'],'true');assert.equal(c.elements['filter-departed'].attributes['aria-pressed'],'false');
+ c.filter('all');const all=c.latest('search');departed.runner.success(response([{...entry,CheckOut:'2026-11-25T08:00:00Z'}]));departed.runner.failure({});assert.equal(journalCards(c).length,0);all.runner.success(response([entry]));assert.equal(journalCards(c).length,1);assert.equal(c.elements['parking-plate'].value,' aa 12 ');assert.equal(c.elements['filter-all'].attributes['aria-pressed'],'true');assert.equal(c.elements['filter-departed'].attributes['aria-pressed'],'false');
 });
 
 test('empty query validates filtered 30-record metadata, shows totals and rejects incompatible envelopes',()=>{
- const c=journalClient({rawJournalResponse:true});c.latest('journal').runner.success({records:Array.from({length:30},(_,i)=>({...entry,Id:String(i)})),totalCount:70,limit:30,hasMore:true,offset:0,snapshot:'test-snapshot'});assert.equal(c.elements['journal-cards'].children.length,30);assert.match(c.elements['journal-status'].textContent,/70.*30/);
+ const c=journalClient({rawJournalResponse:true});c.latest('journal').runner.success({records:Array.from({length:30},(_,i)=>({...entry,Id:String(i)})),totalCount:70,limit:30,hasMore:true,offset:0,snapshot:'test-snapshot'});assert.equal(journalCards(c).length,30);assert.match(c.elements['journal-status'].textContent,/70.*30/);
  c.filter('departed');c.latest('journal').runner.success({records:[],totalCount:0,limit:30,hasMore:false,offset:0,snapshot:'test-snapshot'});assert.match(c.elements['journal-status'].textContent,/порожній/);
  for(const result of [[],{records:[],totalCount:0,limit:100,hasMore:false},{records:[],totalCount:1,limit:30,hasMore:true}]){const d=journalClient({rawJournalResponse:true});d.latest('journal').runner.success(result);assert.equal(d.elements['journal-status'].dataset.state,'error');}
 });
@@ -587,12 +588,12 @@ test('registration suggestions remain unchanged and filter survives switching mo
 });
 
 test('checkout refresh preserves status/query and parked results remove a departed record',()=>{
- const c=departureClient();c.input(' aa ');c.tick();c.latest('search').runner.success(response([{...departureRecord}]));clickDeparture(c);c.latest('checkout').runner.success({Id:departureRecord.Id,CheckOut:'2026-11-25T08:05:00Z'});assert.equal(c.latest('search').filter,'parked');assert.equal(c.latest('search').query,'AA');c.latest('search').runner.success(response([]));assert.equal(c.elements['journal-cards'].children.length,0);
+ const c=departureClient();c.input(' aa ');c.tick();c.latest('search').runner.success(response([{...departureRecord}]));clickDeparture(c);c.latest('checkout').runner.success({Id:departureRecord.Id,CheckOut:'2026-11-25T08:05:00Z'});assert.equal(c.latest('search').filter,'parked');assert.equal(c.latest('search').query,'AA');c.latest('search').runner.success(response([]));assert.equal(journalCards(c).length,0);
  c.filter('departed');c.latest('search').runner.success(response([{...departureRecord,CheckOut:'2026-11-25T08:05:00Z'}]));assert.equal(departureButton(c).handlers.click,undefined);assert.equal(c.elements['parking-plate'].value,' aa ');
 });
 
 test('changing filter during checkout refreshes only the newest selection after success',()=>{
- const c=departureClient();clickDeparture(c);const pending=c.latest('checkout');c.filter('all');const stale=c.latest('journal');assert.equal(stale.filter,'all');pending.runner.success({Id:departureRecord.Id,CheckOut:'2026-11-25T08:05:00Z'});const fresh=c.latest('journal');assert.notEqual(fresh,stale);assert.equal(fresh.filter,'all');stale.runner.success([{...departureRecord}]);assert.equal(c.elements['journal-cards'].children.length,0);fresh.runner.success([{...departureRecord,CheckOut:'2026-11-25T08:05:00Z'}]);assert.equal(c.elements['journal-cards'].children.length,1);assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);
+ const c=departureClient();clickDeparture(c);const pending=c.latest('checkout');c.filter('all');const stale=c.latest('journal');assert.equal(stale.filter,'all');pending.runner.success({Id:departureRecord.Id,CheckOut:'2026-11-25T08:05:00Z'});const fresh=c.latest('journal');assert.notEqual(fresh,stale);assert.equal(fresh.filter,'all');stale.runner.success([{...departureRecord}]);assert.equal(journalCards(c).length,0);fresh.runner.success([{...departureRecord,CheckOut:'2026-11-25T08:05:00Z'}]);assert.equal(journalCards(c).length,1);assert.equal(c.requests.filter(r=>r.name==='checkout').length,1);
 });
 
 test('editing from departed filter keeps correct Id and retains filter after save and mode changes',()=>{
@@ -601,10 +602,10 @@ test('editing from departed filter keeps correct Id and retains filter after sav
 
 // TASK-011.2: exceptions in client callbacks must never retain checkoutPending.
 for(const fault of ['departure-dom','planned-dom','readonly-dto'])test('checkout releases pending after acknowledged success and '+fault+' failure',()=>{
- const c=departureClient();const card=c.elements['journal-cards'].children[0];
+ const c=departureClient();const card=journalCards(c)[0];
  // These errors intentionally contain private-looking data: diagnostics must not log them.
- if(fault==='departure-dom')card.children[2].children[1].replaceChildren=()=>{throw Error('PRIVATE PLATE PHONE ID');};
- if(fault==='planned-dom')card.children[1].children[1].classList.toggle=()=>{throw Error('PRIVATE PLATE PHONE ID');};
+ if(fault==='departure-dom')card.children[3].children[1].replaceChildren=()=>{throw Error('PRIVATE PLATE PHONE ID');};
+ if(fault==='planned-dom')card.children[2].children[1].classList.toggle=()=>{throw Error('PRIVATE PLATE PHONE ID');};
  if(fault==='readonly-dto'){
   c.input('TEST');c.tick();const frozen=Object.freeze({...departureRecord});c.latest('search').runner.success(response([frozen]));
  }
@@ -742,8 +743,8 @@ function setJournalDate(c,value){c.elements['journal-checkin-date'].value=value;
 test('date changes reload, retain query/status, ignore stale success and failure and support explicit clear',()=>{
  const c=journalClient();c.filter('all');c.input(' aa ');c.tick();const old=c.latest('search');setJournalDate(c,'2026-11-25');const first=c.latest('search');setJournalDate(c,'2026-11-26');const latest=c.latest('search');
  assert.equal(latest.checkInDate,'2026-11-26');assert.equal(latest.query,'AA');assert.equal(latest.filter,'all');assert.equal(c.elements['clear-journal-date'].hidden,false);
- old.runner.success(response([entry]));first.runner.success(response([entry]));first.runner.failure({});assert.equal(c.elements['journal-cards'].children.length,0);
- latest.runner.success(response([entry]));assert.equal(c.elements['journal-cards'].children.length,1);
+ old.runner.success(response([entry]));first.runner.success(response([entry]));first.runner.failure({});assert.equal(journalCards(c).length,0);
+ latest.runner.success(response([entry]));assert.equal(journalCards(c).length,1);
  c.elements['refresh-journal'].handlers.click();assert.equal(c.latest('search').checkInDate,'2026-11-26');c.latest('search').runner.success(response([entry]));
  c.elements['clear-journal-date'].handlers.click();assert.equal(c.latest('search').checkInDate,'');assert.equal(c.elements['journal-checkin-date'].value,'');assert.equal(c.elements['clear-journal-date'].hidden,true);assert.equal(c.elements['parking-plate'].value,' aa ');
 });
@@ -764,7 +765,7 @@ test('empty arrival date survives serialized RPC on initial load, clear and repe
   const req=c.latest('journal');assert.equal(req.checkInDate,expectedDate);
   const args=JSON.parse(JSON.stringify([req.query,req.filter,req.checkInDate]));
   const result=s.ctx.searchParkings(...args);assert.deepEqual(Array.from(result.records,r=>r.Id),expectedIds);
-  req.runner.success(result);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-cards'].children.length,expectedIds.length);
+  req.runner.success(result);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(journalCards(c).length,expectedIds.length);
  }
  deliver('',['nov26','nov25']);setJournalDate(c,'2026-11-25');deliver('2026-11-25',['nov25']);
  c.elements['clear-journal-date'].handlers.click();deliver('',['nov26','nov25']);
@@ -910,27 +911,53 @@ test('invalid pagination is rejected; offset requires revision; duplicate Ids fa
  const s=server([row('a','AA'),row('b','AA')]);for(const [limit,offset] of [[0,0],[101,0],[1.5,0],[30,-1],[30,1.5],['30',0]])assert.throws(()=>s.ctx.searchParkings('AA','all','',limit,offset),/параметри/);assert.throws(()=>s.ctx.searchParkings('AA','all','',30,1),/JOURNAL_CHANGED/);assert.throws(()=>server([row('a','AA'),row('a','AA')]).ctx.searchParkings('AA','all','',30,0),/дубльовані/);
 });
 test('client loads first page, appends next pages once and hides More after the last page',()=>{
- const c=journalClient();let req=c.latest('journal');assert.equal(req.limit,30);assert.equal(req.offset,0);req.runner.success(pageResult(pageEntries(0,30),67));assert.equal(c.elements['journal-more'].hidden,false);c.elements['journal-more'].handlers.click();req=c.latest('journal');assert.equal(req.offset,30);assert.equal(req.snapshot,'test-snapshot');c.elements['journal-more'].handlers.click();assert.equal(c.requests.filter(r=>r.name==='journal').length,2);assert.equal(c.elements['journal-more'].disabled,true);req.runner.success(pageResult(pageEntries(30,30),67,30));assert.equal(c.elements['journal-cards'].children.length,60);c.elements['journal-more'].handlers.click();c.latest('journal').runner.success(pageResult(pageEntries(60,7),67,60));assert.equal(c.elements['journal-cards'].children.length,67);assert.equal(c.elements['journal-more'].hidden,true);
+ const c=journalClient();let req=c.latest('journal');assert.equal(req.limit,30);assert.equal(req.offset,0);req.runner.success(pageResult(pageEntries(0,30),67));assert.equal(c.elements['journal-more'].hidden,false);c.elements['journal-more'].handlers.click();req=c.latest('journal');assert.equal(req.offset,30);assert.equal(req.snapshot,'test-snapshot');c.elements['journal-more'].handlers.click();assert.equal(c.requests.filter(r=>r.name==='journal').length,2);assert.equal(c.elements['journal-more'].disabled,true);req.runner.success(pageResult(pageEntries(30,30),67,30));assert.equal(journalCards(c).length,60);c.elements['journal-more'].handlers.click();c.latest('journal').runner.success(pageResult(pageEntries(60,7),67,60));assert.equal(journalCards(c).length,67);assert.equal(c.elements['journal-more'].hidden,true);
  // The first page remains interactive after appending.
  c.loadEmployees();c.latest('spots').runner.success([{Id:2,Name:'Second'}]);
- c.elements['journal-cards'].children[0].children[0].children[0].handlers.click();assert.equal(c.latest('readEdit').id,'page-0');
+ journalCards(c)[0].children[0].children[0].handlers.click();assert.equal(c.latest('readEdit').id,'page-0');
 });
 test('filter/date/plate changes reset pagination and stale append callbacks cannot overwrite fresh results',()=>{
- for(const change of ['filter','date','plate','refresh']){const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),80));c.elements['journal-more'].handlers.click();const stale=c.latest('journal');if(change==='filter')c.filter('all');else if(change==='date'){c.elements['journal-checkin-date'].value='2026-11-26';c.elements['journal-checkin-date'].handlers.change();}else if(change==='plate'){c.input('AA');c.tick();}else {stale.runner.success(pageResult(pageEntries(30,30),80,30));c.elements['refresh-journal'].handlers.click();}const current=c.latest(change==='plate'?'search':'journal');assert.equal(current.offset,0);stale.runner.success(pageResult(pageEntries(30,30),80,30));stale.runner.failure({});current.runner.success(pageResult(pageEntries(200,1),1));assert.equal(c.elements['journal-cards'].children.length,1);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-more'].hidden,true);}
+ for(const change of ['filter','date','plate','refresh']){const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),80));c.elements['journal-more'].handlers.click();const stale=c.latest('journal');if(change==='filter')c.filter('all');else if(change==='date'){c.elements['journal-checkin-date'].value='2026-11-26';c.elements['journal-checkin-date'].handlers.change();}else if(change==='plate'){c.input('AA');c.tick();}else {stale.runner.success(pageResult(pageEntries(30,30),80,30));c.elements['refresh-journal'].handlers.click();}const current=c.latest(change==='plate'?'search':'journal');assert.equal(current.offset,0);stale.runner.success(pageResult(pageEntries(30,30),80,30));stale.runner.failure({});current.runner.success(pageResult(pageEntries(200,1),1));assert.equal(journalCards(c).length,1);assert.equal(c.elements['journal-status'].dataset.state,'success');assert.equal(c.elements['journal-more'].hidden,true);}
 });
 test('changed snapshot or duplicate page Ids trigger one read-only restart and no duplicate cards',()=>{
- for(const kind of ['server-change','duplicate']){const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),60));c.elements['journal-more'].handlers.click();const req=c.latest('journal');if(kind==='server-change')req.runner.failure({message:'[JOURNAL_CHANGED] Journal changed'});else req.runner.success(pageResult(pageEntries(0,30),60,30));const fresh=c.latest('journal');assert.notEqual(fresh,req);assert.equal(fresh.offset,0);fresh.runner.success(pageResult(pageEntries(1,30),61));assert.equal(c.elements['journal-cards'].children.length,30);assert.match(c.elements['journal-status'].textContent,/Журнал змінився/);assertNoClientWrites(c);}
+ for(const kind of ['server-change','duplicate']){const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),60));c.elements['journal-more'].handlers.click();const req=c.latest('journal');if(kind==='server-change')req.runner.failure({message:'[JOURNAL_CHANGED] Journal changed'});else req.runner.success(pageResult(pageEntries(0,30),60,30));const fresh=c.latest('journal');assert.notEqual(fresh,req);assert.equal(fresh.offset,0);fresh.runner.success(pageResult(pageEntries(1,30),61));assert.equal(journalCards(c).length,30);assert.match(c.elements['journal-status'].textContent,/Журнал змінився/);assertNoClientWrites(c);}
 });
 test('append failure preserves visible cards and permits retrying the same offset without auto retry',()=>{
- const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),40));c.elements['journal-more'].handlers.click();const req=c.latest('journal');req.runner.failure({message:'network'});assert.equal(c.elements['journal-cards'].children.length,30);assert.equal(c.elements['journal-more'].disabled,false);assert.equal(c.requests.filter(r=>r.name==='journal').length,2);c.elements['journal-more'].handlers.click();assert.equal(c.latest('journal').offset,30);c.latest('journal').runner.success(pageResult(pageEntries(30,10),40,30));assert.equal(c.elements['journal-cards'].children.length,40);
+ const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),40));c.elements['journal-more'].handlers.click();const req=c.latest('journal');req.runner.failure({message:'network'});assert.equal(journalCards(c).length,30);assert.equal(c.elements['journal-more'].disabled,false);assert.equal(c.requests.filter(r=>r.name==='journal').length,2);c.elements['journal-more'].handlers.click();assert.equal(c.latest('journal').offset,30);c.latest('journal').runner.success(pageResult(pageEntries(30,10),40,30));assert.equal(journalCards(c).length,40);
 });
 test('Room appears after Plate/Spot and before zero Tips, with unchanged lower rows and room colors',()=>{
- const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,1),1));const card=c.elements['journal-cards'].children[0];const first=card.children[0];assert.equal(first.children[0].children[2].textContent,'512');assert.match(first.children[0].textContent,/AA0000Second512/);assert.equal(first.children[1].textContent,'0');assert.equal(card.children.length,3);assert.equal(card.classList.contains('room-low'),true);assert.match(html,/parking-card-room/);
+ const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,1),1));const card=journalCards(c)[0];const first=card.children[0];assert.equal(first.children[0].children[2].textContent,'512');assert.match(first.children[0].textContent,/AA0000Second512/);assert.equal(first.children[1].textContent,'0');assert.equal(card.children.length,4);assert.equal(card.classList.contains('room-low'),true);assert.match(html,/parking-card-room/);
 });
 
 test('query edits immediately disable More during debounce; late pages cannot restore the old list',()=>{
- const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),60));c.elements['journal-more'].handlers.click();const stale=c.latest('journal');c.input('NEXT');assert.equal(c.elements['journal-more'].hidden,true);c.elements['journal-more'].handlers.click();assert.equal(c.requests.filter(r=>r.name==='journal').length,2);stale.runner.success(pageResult(pageEntries(30,30),60,30));c.tick();assert.equal(c.latest('search').offset,0);c.latest('search').runner.success(pageResult(pageEntries(100,1),1));assert.equal(c.elements['journal-cards'].children.length,1);
+ const c=journalClient();c.latest('journal').runner.success(pageResult(pageEntries(0,30),60));c.elements['journal-more'].handlers.click();const stale=c.latest('journal');c.input('NEXT');assert.equal(c.elements['journal-more'].hidden,true);c.elements['journal-more'].handlers.click();assert.equal(c.requests.filter(r=>r.name==='journal').length,2);stale.runner.success(pageResult(pageEntries(30,30),60,30));c.tick();assert.equal(c.latest('search').offset,0);c.latest('search').runner.success(pageResult(pageEntries(100,1),1));assert.equal(journalCards(c).length,1);
 });
 test('checkout after appending resets to offset zero while preserving plate, state and date',()=>{
- const c=journalClient({confirm:true});c.input('AA');c.tick();c.elements['journal-checkin-date'].value='2026-11-24';c.elements['journal-checkin-date'].handlers.change();c.filter('all');c.latest('search').runner.success(pageResult(pageEntries(0,30),31));c.elements['journal-more'].handlers.click();c.latest('search').runner.success(pageResult(pageEntries(30,1),31,30));c.elements['journal-cards'].children[30].children[2].children[1].children[0].handlers.click();assert.equal(c.latest('checkout').id,'page-30');c.latest('checkout').runner.success({Id:'page-30',CheckOut:'2026-11-25T08:00:00Z'});const next=c.latest('search');assert.equal(next.offset,0);assert.equal(next.limit,30);assert.equal(next.query,'AA');assert.equal(next.filter,'all');assert.equal(next.checkInDate,'2026-11-24');
+ const c=journalClient({confirm:true});c.input('AA');c.tick();c.elements['journal-checkin-date'].value='2026-11-24';c.elements['journal-checkin-date'].handlers.change();c.filter('all');c.latest('search').runner.success(pageResult(pageEntries(0,30),31));c.elements['journal-more'].handlers.click();c.latest('search').runner.success(pageResult(pageEntries(30,1),31,30));journalCards(c)[30].children[3].children[1].children[0].handlers.click();assert.equal(c.latest('checkout').id,'page-30');c.latest('checkout').runner.success({Id:'page-30',CheckOut:'2026-11-25T08:00:00Z'});const next=c.latest('search');assert.equal(next.offset,0);assert.equal(next.limit,30);assert.equal(next.query,'AA');assert.equal(next.filter,'all');assert.equal(next.checkInDate,'2026-11-24');
+});
+
+// TASK-019: read existing vehicle columns once, and render four presentation rows.
+
+test('journal transports Brand and Model from existing reordered columns for recent and search',()=>{
+ const h=['Model',...headers,'Brand'];
+ const values={Id:'vehicle',Plate:'AX0000XA',CheckIn:'2026-11-24T08:00:00Z',CreatedBy:1,Brand:' Рено ',Model:' Сандеро '};
+ const raw=h.map(k=>values[k]??'');const api=server([raw],{headers:h});
+ for(const records of [api.recent(),api.search('AX').records]){
+  const dto=JSON.parse(JSON.stringify(records[0]));assert.equal(dto.Brand,'Рено');assert.equal(dto.Model,'Сандеро');
+ }
+ const blank=server([headers.map(k=>values[k]??'')]).recent()[0];assert.equal(blank.Brand,'');assert.equal(blank.Model,'');
+});
+test('vehicle row handles full, partial, empty and legacy missing vehicle fields with no null/undefined labels',()=>{
+ for(const [Brand,Model,label] of [['Рено','Сандеро','Рено Сандеро'],['Рено','','Рено'],['','Сандеро','Сандеро'],['','',''],[undefined,null,'']]){
+  const c=editClient();c.latest('journal').runner.success([{...entry,Brand,Model}]);const card=journalCards(c)[0];
+  assert.equal(card.children.length,4);assert.equal(card.children[1].children[0].textContent,label);
+  assert.equal(card.children[1].children[1].textContent,'24:00');assert.equal(card.children[3].children[1].children.length,1);
+  assert.ok(!card.textContent.includes('undefined'));assert.ok(!card.textContent.includes('null'));assertNoClientWrites(c);
+ }
+});
+test('checkout updates the fourth row but leaves elapsed duration in the second row',()=>{
+ const c=departureClient();const card=journalCards(c)[0];const duration=card.children[1].children[1];
+ clickDeparture(c);c.latest('checkout').runner.success({Id:departureRecord.Id,CheckOut:'2026-11-25T08:05:00.000Z'});
+ assert.equal(card.children[1].children[1],duration);assert.equal(duration.textContent,'01:05');
+ assert.equal(card.children[3].children[1].children.length,1);assert.equal(card.children[3].children[1].children[0].tag,'time');
 });

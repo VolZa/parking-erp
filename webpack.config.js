@@ -75,6 +75,7 @@ module.exports = [
           'function getSpotRegistrationStatus(registrationId, previousId) { return ParkingGasHandlers.getSpotRegistrationStatus(registrationId, previousId); }',
           'function createParking(payload) { return ParkingGasHandlers.createParking(payload); }',
           'function updateParking(payload) { return ParkingGasHandlers.updateParking(payload); }',
+          'function deleteParking(id) { return ParkingGasHandlers.deleteParking(id); }',
           'function checkoutParking(id) { return ParkingGasHandlers.checkoutParking(id); }',
           'function getRecentParkings() { var response = ParkingGasHandlers.getRecentParkings(); ParkingGasHandlers.logJournalReturn_(response, "getRecentParkings", "global-return"); return response; }',
           'function getParkingById(id) { return ParkingGasHandlers.getParkingById(id); }',

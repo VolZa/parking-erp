@@ -1,3 +1,4 @@
+import type { DeleteParkingResult } from '../../shared/parking';
 import type { ParkingRegistrationValues, SpotRegistrationResult, SpotRegistrationStatus } from '../../shared/parking';
 import type { RegistrationHistoryRecord } from '../../shared/registrationSuggestions';
 import { PARKING_TEXT_FIELDS } from '../../shared/parking';
@@ -10,6 +11,7 @@ export class ParkingWriteError extends Error {}
 export class ParkingReadError extends Error {}
 export class ParkingUpdateError extends Error {}
 export class ParkingCheckoutError extends Error {}
+export class ParkingDeleteError extends Error {}
 
 function journalDateString(raw: unknown, column: string, rowNumber: number, optional = false): string {
   if (optional && (raw === '' || raw === null || raw === undefined)) return '';
@@ -211,6 +213,7 @@ export class ParkingRepository {
         };
         records.push({ Id: String(Id), Plate: String(Plate), CreatedBy, Room: String(Room),
           SpotId: number('SpotId'), Tips: number('Tips'), StatedDuration: text('StatedDuration'),
+          Brand: text('Brand'), Model: text('Model'),
           LastName: text('LastName'), FirstName: text('FirstName'), MiddleName: text('MiddleName'), Phones: text('Phones'),
           CheckIn: dateString(value('CheckIn'), 'CheckIn'),
           CheckOut: dateString(value('CheckOut'), 'CheckOut', true) });
@@ -221,6 +224,37 @@ export class ParkingRepository {
       console.error('[journal:repository]', error instanceof Error ?
         { name: error.name, message: error.message } : { type: typeof error });
       throw new ParkingReadError('Не вдалося прочитати журнал паркувань. Спробуйте пізніше.');
+    }
+  }
+
+  delete(id: string): DeleteParkingResult {
+    const lock = LockService.getScriptLock();
+    let acquired = false;
+    let deleting = false;
+    try {
+      acquired = lock.tryLock(5000);
+      if (!acquired) throw new ParkingDeleteError('[DELETE_BUSY] Видалення зайняте іншим запитом. Спробуйте пізніше.');
+      const { rows, headers, sheet } = this.readTable(['Id']);
+      const matches = rows.map((row, index) => ({ row, index })).slice(1)
+        .filter(entry => String(entry.row[headers.indexOf('Id')] ?? '') === id);
+      if (!matches.length) throw new ParkingDeleteError('[DELETE_MISSING] Запис уже видалено або не знайдено. Оновіть журнал.');
+      if (matches.length !== 1) throw new ParkingDeleteError('[DELETE_DUPLICATE] Id дублюється. Видалення скасовано.');
+      const row = matches[0].index + 1;
+      if (String(sheet.getRange(row, headers.indexOf('Id') + 1, 1, 1).getValue()) !== id) {
+        throw new ParkingDeleteError('[DELETE_CHANGED] Запис змінився. Оновіть журнал.');
+      }
+      deleting = true;
+      sheet.deleteRow(row);
+      SpreadsheetApp.flush();
+      return { Id: id, Deleted: true };
+    } catch (error: unknown) {
+      if (error instanceof ParkingDeleteError) throw error;
+      if (!deleting && error instanceof ParkingReadError) throw new ParkingDeleteError('[DELETE_READ] ' + error.message);
+      throw new ParkingDeleteError(deleting ?
+        '[DELETE_UNCERTAIN] Запис міг бути видалений. Оновіть журнал перед повторною спробою.' :
+        '[DELETE_READ] Не вдалося підготувати видалення. Спробуйте пізніше.');
+    } finally {
+      if (acquired) lock.releaseLock();
     }
   }
 

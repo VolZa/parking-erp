@@ -39,6 +39,8 @@ export interface CreateParkingResult {
 }
 
 export interface ParkingJournalRecord {
+  Brand: string;
+  Model: string;
   SpotId: number | null;
   Tips: number | null;
   StatedDuration: string;
@@ -129,3 +131,5 @@ export interface SpotRegistrationStatus {
   PreviousFound: boolean;
   PreviousCheckOut: string;
 }
+
+export interface DeleteParkingResult { Id: string; Deleted: true; }

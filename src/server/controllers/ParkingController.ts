@@ -1,3 +1,5 @@
+import type { DeleteParkingResult } from '../../shared/parking';
+import { ParkingDeleteError } from '../repositories/ParkingRepository';
 import type { SpotRegistrationState, SpotRegistrationResult, SpotRegistrationStatus } from '../../shared/parking';
 import type { RegistrationSuggestions } from '../../shared/registrationSuggestions';
 import { ParkingSpotReadError } from '../repositories/ParkingSpotRepository';
@@ -74,6 +76,14 @@ export class ParkingController {
     } catch (error: unknown) {
       if (error instanceof ParkingValidationError || error instanceof ParkingReadError) throw new Error(error.message);
       throw new Error('Не вдалося завантажити попереднє паркування. Спробуйте пізніше.');
+    }
+  }
+
+  deleteParking(id: string): DeleteParkingResult {
+    try { return this.service.deleteParking(id); }
+    catch (error: unknown) {
+      if (error instanceof ParkingValidationError || error instanceof ParkingDeleteError) throw new Error(error.message);
+      throw new Error('[DELETE_UNCERTAIN] Запис міг бути видалений. Оновіть журнал перед повторною спробою.');
     }
   }
 
